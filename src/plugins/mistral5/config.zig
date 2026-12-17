@@ -130,6 +130,8 @@ pub const Config = struct {
     quant: abi.Quant = .{},
     /// The quant block JSON the reader opens (owned until `freeParsed`).
     block_json: []const u8 = "{}",
+    /// The original config.json bytes, for per-module `quantization` overrides (owned until `freeParsed`).
+    quant_raw: []const u8 = "",
 };
 
 const gpa = std.heap.c_allocator;
@@ -255,7 +257,7 @@ pub fn parse(dir: *const abi.PackDir, config_json: abi.Str, settings_json: abi.S
         return unsupported("a vision encoder config (text-only)");
     if (json.field(root, "mtp") != null) return unsupported("an MTP config (text-only)");
     if (json.boolean(json.field(root, "tie_word_embeddings"))) |t| if (t) return unsupported("tied embeddings");
-    if (json.string(json.field(root, "ffn_type"))) |f| if (!std.mem.eql(u8, f, "squared_relu")) return unsupported("ffn_type other than squared_relu");
+    if (json.string(json.field(root, "ffn_type"))) |f| if (!std.mem.eql(u8, f, "squared_relu") and !std.mem.eql(u8, f, "relu2")) return unsupported("ffn_type other than squared_relu");
 
     const pattern = json.string(json.field(root, "hybrid_layer_pattern")) orelse return invalid("no hybrid_layer_pattern");
     var c: Config = undefined;
@@ -325,9 +327,13 @@ pub fn parse(dir: *const abi.PackDir, config_json: abi.Str, settings_json: abi.S
         error.Invalid => invalid("quantization block"),
     };
     const block_json = json.blockJson(c.quant) catch return invalid("out of memory");
+    const quant_raw = gpa.dupe(u8, config_json.slice()) catch {
+        gpa.free(block_json);
+        return invalid("out of memory");
+    };
 
     var p: abi.Parsed = .{
-        .caps = .{ .batches_decode = true, .batch_pads_kv = false, .moe = true, .exact_resumed = true, .merged_state = true, .prompt_last_row = true },
+        .caps = .{ .moe = true, .prompt_last_row = true },
         .shell = .{
             .vocab_size = c.vocab_size,
             .hidden_size = c.hidden_size,
@@ -341,7 +347,7 @@ pub fn parse(dir: *const abi.PackDir, config_json: abi.Str, settings_json: abi.S
             .max_position_embeddings = c.max_position_embeddings,
             .context_cap = c.max_position_embeddings,
             .quant = c.quant,
-            .act_dtype = .bf16,
+            .act_dtype = if (c.quant.bits == 0) .f32 else .bf16,
             .state_dtype = .f32,
             .model_type = abi.Str.of("mistral5"),
         },
@@ -351,9 +357,11 @@ pub fn parse(dir: *const abi.PackDir, config_json: abi.Str, settings_json: abi.S
     if (!stub) generation.apply(dir, &p.shell);
     const cfg = gpa.create(Config) catch {
         gpa.free(block_json);
+        gpa.free(quant_raw);
         return invalid("out of memory");
     };
     c.block_json = block_json;
+    c.quant_raw = quant_raw;
     cfg.* = c;
     p.private = cfg;
     out.* = p;
@@ -368,6 +376,7 @@ pub fn freeParsed(p: *abi.Parsed) callconv(.c) void {
     if (p.private) |ptr| {
         const c: *Config = @ptrCast(@alignCast(ptr));
         gpa.free(c.block_json);
+        gpa.free(c.quant_raw);
         gpa.destroy(c);
     }
     p.private = null;

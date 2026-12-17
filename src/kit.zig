@@ -262,6 +262,7 @@ pub const blocks = struct {
         pub const decode_fused = @import("sdk/blocks/gdn/decode_fused.zig");
         pub const gate = @import("sdk/blocks/gdn/gate.zig");
         pub const gated_delta_net = @import("sdk/blocks/gdn/gated_delta_net.zig");
+        pub const gdp = @import("sdk/blocks/gdn/gdp.zig");
         pub const kernels = @import("sdk/blocks/gdn/kernels.zig");
     };
     pub const kda = struct {
