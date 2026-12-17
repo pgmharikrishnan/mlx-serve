@@ -2,7 +2,8 @@
 
 Owns text-only Mistral 5 / NemoChonk packs (`model_type: "mistral5"`): wide-residual 3-stream trunk of
 GDP linear-attention (`M`), NoPE DSA sparse attention (`*`), dense squared-ReLU (`-`) and latent shortcut
-MoE (`ME`, `*E`). Vision and MTP tensors are dropped by the converter and ignored/refused by the plugin.
+MoE (`ME`, `*E`). Vision tensors are dropped by the converter. v1 packs drop MTP too; hybrid v2 packs
+(OWNBOARD-2735) carry the single MTP head under `mtp.*` below and enable speculative decoding.
 Nano geometry: 44 fused blocks, hidden 3072, 512 experts top-10 latent 768, GDP 24 heads x 64 v / 128 qk x3
 Householder, DSA 16q/1kv x256 + 4x128 indexer top-2048, vocab 262144.
 
@@ -22,7 +23,10 @@ Root, MLX/HF-style names plus Mistral blocks verbatim from `params.json`:
   `shortcut_moe_attn` (* E).
 - Keep `hybrid_layer_pattern` (72-char original), `gdp`, `moe`, `dsa`, `residual`, `ffn_type`,
   `squared_relu_tanh_clamp_scale`, `unemb_logits_in_fp32` verbatim from `params.json` (drop nothing except the
-  vision-only `vision_encoder`/MTP config as the plugin ignores them).
+  vision-only `vision_encoder` config). Keep the `mtp` block verbatim too when the pack carries the MTP head
+  (hybrid v2): `n_layers: 1`, `depth: 3`, `norm_strategy: "megatron"`, `is_moe: true`, `shortcut_moe: true`,
+  `dsa: {topk, n_heads, head_dim, rope_head_dim: 0, match_nope: true, ssmax_scaling: false, norm_eps, ...}`.
+  A v1 pack without `mtp` (and without `mtp.*` tensors) serves trunk-only, MTP off.
 - `quantization`: `{"group_size": 64, "bits": 4, "mode": "affine", ...overrides}` where override keys are module
   paths (no `.weight` suffix):
   - `model.embed_tokens`: `{"group_size":64,"bits":8,"mode":"affine"}`
@@ -109,9 +113,42 @@ Shortcut MoE (fused `ME`/`*E` blocks):
 - `model.layers.<blk>.moe.shared_experts.w1` affine4 [4096,3072] (source `shared_experts.w1`)
 - `model.layers.<blk>.moe.shared_experts.w2` affine4 [3072,4096] (source `shared_experts.w2`)
 
+MTP head (hybrid v2 packs; source `mtp_*` -> plugin `mtp.*`, names mirror the trunk block names; single layer 0):
+- `mtp.norm_e.weight` BF16 [H] (source `mtp_norm_e.weight`; embed norm)
+- `mtp.norm_h.weight` BF16 [H] (source `mtp_norm_h.weight`; trunk hidden norm)
+- `mtp.norm.weight` BF16 [H] (source `mtp_norm.weight`; final norm)
+- `mtp.linear` quantized [H, 2H] (source `mtp_linear.weight`; hybrid FP8 family -> 8-bit, v1 default affine4)
+- `mtp.layers.<i>.input_layernorm.weight` BF16 [H] (source `mtp_layers.<i>.attention_norm.weight`)
+- `mtp.layers.<i>.post_attention_layernorm.weight` BF16 [H] (source `mtp_layers.<i>.ffn_norm.weight`)
+- `mtp.layers.<i>.shortcut_moe_pre_norm.weight` BF16 [H] (source `mtp_layers.<i>.shortcut_moe_pre_norm.weight`)
+- `mtp.layers.<i>.self_attn.q_proj` quantized [4096,3072] (source `mtp_layers.<i>.attention.wq`; NoPE DSA MQA)
+- `mtp.layers.<i>.self_attn.k_proj` quantized [256,3072] (source `attention.wk`)
+- `mtp.layers.<i>.self_attn.v_proj` quantized [256,3072] (source `attention.wv`)
+- `mtp.layers.<i>.self_attn.o_proj` quantized [3072,4096] (source `attention.wo`)
+- `mtp.layers.<i>.self_attn.indexer.q_input_norm.weight` BF16 [3072]
+- `mtp.layers.<i>.self_attn.indexer.q_input_norm.bias` BF16 [3072]
+- `mtp.layers.<i>.self_attn.indexer.wq_b` quantized [512,3072] (source `attention.indexer.wq_b`)
+- `mtp.layers.<i>.self_attn.indexer.wk` quantized [128,3072] (source `attention.indexer.wk`)
+- `mtp.layers.<i>.self_attn.indexer.weights_proj` quantized [4,3072] (source `attention.indexer.weights_proj`)
+- `mtp.layers.<i>.self_attn.indexer.k_norm.weight` BF16 [128]
+- `mtp.layers.<i>.self_attn.indexer.k_norm.bias` BF16 [128]
+- `mtp.layers.<i>.router_biases` F32 [512] (source `mtp_layers.<i>.router_biases`, score-space)
+- `mtp.layers.<i>.moe.gate.weight` BF16 [512,3072] (source `mtp_layers.<i>.gate.weight`, dense)
+- `mtp.layers.<i>.moe.routed_down_proj` quantized/bf16 [768,3072] (source `routed_expert_down_proj.weight`)
+- `mtp.layers.<i>.moe.routed_norm.weight` BF16 [768] (source `routed_expert_norm.weight`)
+- `mtp.layers.<i>.moe.routed_up_proj` quantized/bf16 [3072,768] (source `routed_expert_up_proj.weight`)
+- `mtp.layers.<i>.moe.shared_experts.w1` quantized [4096,3072] (source `shared_experts.w1.weight`)
+- `mtp.layers.<i>.moe.shared_experts.w2` quantized [3072,4096] (source `shared_experts.w2.weight`)
+- `mtp.layers.<i>.moe.experts.w1.{weight,scales}` mxfp4: `weight` U32 [512,4096,96], `scales` U8 [512,4096,24]
+- `mtp.layers.<i>.moe.experts.w2.{weight,scales}` mxfp4: `weight` U32 [512,768,512], `scales` U8 [512,768,128]
+  (same stacked/repacked layout as trunk experts, bit-exact from `<src>.experts.E.w1/w2`)
+All source `mtp_*` qscale tensors are dropped like every other `*.qscale_weight`. Tiny packs may store dense BF16
+(no `.scales`/`.biases`). Source shapes above are Nano; tiny geometry uses trunk `H`, `num_attention_heads`,
+`head_dim`, indexer `mtp.dsa.{n_heads,head_dim}`, `moe.expert_hidden_dim`, `moe.expert_latent_dim`, `moe.num_experts`.
+
 Dropped/ignored source tensors: every vision/adapter tensor (`patch_merger.*`, `pre_mm_projector_norm.*`,
-`vision_encoder.*`, `vision_language_adapter.*`), every MTP tensor (`mtp_layers.*`, `mtp_linear.*`, `mtp_norm*`),
-all `*.qscale_weight`, and any `mtp.*` keys.
+`vision_encoder.*`, `vision_language_adapter.*`), in v1 packs every MTP tensor (`mtp_layers.*`, `mtp_linear.*`,
+`mtp_norm*`) and any `mtp.*` keys, and all `*.qscale_weight`.
 
 ## Forward equations (Mistral reference commit 16916ca8; fallback antirez/ds4 PR #1421)
 - Streams `S` are 3 x [T, H], initialized to the embedding repeated 3x. Read:
@@ -150,11 +187,29 @@ all `*.qscale_weight`, and any `mtp.*` keys.
   latent 768 (`w1` -> relu2 tanh clamp 16 -> `w2`) -> sum weighted -> `routed_norm` (RMSNorm 768) ->
   `routed_up_proj`; shared expert: `shared_experts.w1` -> relu2 clamp -> `shared_experts.w2` on shared input;
   `moe_out = routed + shared`; `ffn_connection.write(streams, moe_out)`.
+- MTP head (reference `Mistral5-NemoChonk-Preview` 16916ca8 `nvidia/mtp.py`, `moe.py`, `sparse_mqa.py`,
+  `indexer.py`; no wide residual, single residual stream, one decoder layer repeated per draft depth): tokens
+  `ids [rows]` + trunk hidden `h [rows,H]` = the final readout-normed hidden the trunk `lm_head` reads.
+  `e = rmsnorm(embed(ids), mtp.norm_e, eps)`; `hh = rmsnorm(h, mtp.norm_h, eps)`;
+  `x = mtp.linear @ concat([e, hh], -1)` (`[e, hh]` order). One MTP block: `shortcut_in = x`;
+  `a = rmsnorm(x, input_layernorm, eps)`; `attn = DSA(a)` (same NoPE MQA/Indexer equations as a trunk DSA block,
+  using trunk `num_attention_heads`/`head_dim`/`num_key_value_heads` and the `mtp.dsa` indexer geometry/topk/eps;
+  fp8 emulation omitted per ruling); `residual = x + attn`; `f = rmsnorm(residual, post_attention_layernorm, eps)`;
+  `routed_in = rmsnorm(shortcut_in, shortcut_moe_pre_norm, eps)`; latent shortcut MoE as above with
+  `gate.weight @ routed_in`, `router_biases`, latent down/experts up/norm, `routed + shared` (shared experts read
+  `f`); `y = rmsnorm(residual + moe, mtp.norm, eps)`. `out.hidden = y`; the engine projects `y` with the shared
+  trunk `lm_head` (no soft cap). The head's KV cache is one layer holding `k [head_dim] | index_k [index_dim]` and
+  `v [head_dim]` per row; history rows are `(token t+1, hidden t)` at cache position t, and each chained draft depth
+  feeds the previous `y` as `hidden` with the drafted token id.
 
 ## Oracle and tests
 - `tests/mistral5_ref.py`: pure Numeric/NumPy or torch-free tiny reference (seed random weights, deterministic)
   for tiny geometry; `src/plugins/mistral5/proof_test.zig` builds a tiny pack with `sdk.testing.tensors` and
   compares all logits. Fixture config in `src/fixtures/model-configs/mistral5-nano.json` (or tiny geometry).
-- Parse tests: claims `mistral5`; refuses vision/MTP-only or unsupported quant/layout by name.
+- `tests/mistral5_ref.py` also models the MTP head (history + chained draft steps) on the seeded tiny fixture
+  (`mtp` config block + `mtp.*` tensors; expected hidden/logits in `mtp_logits.json`).
+- Parse tests: claims `mistral5`; accepts optional `mtp` block (sets `SpecFacts`: layout in_checkpoint, default
+  depth `mtp.depth`, `head_reads_final_norm`) when the head tensors are present; refuses vision or unsupported
+  quant/layout/geometry by name.
 - Real pack gate: `/Volumes/MLX-Models/staging/ownboard-2719/mistralai/NemoChonk-Nano-95B-A7B-Preview` source
   weights; converted pack from OWNBOARD-2720. No real :11299 load until orchestrator grants exclusive window.
