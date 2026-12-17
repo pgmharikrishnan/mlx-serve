@@ -550,8 +550,17 @@ pub fn isolatedRunsFromPreTokenizer(pt: std.json.Value) IsolatedRuns {
 
 fn casedStyleOf(node: std.json.Value) ?PretokStyle {
     const rx = splitRegexOf(node) orelse return null;
-    if (!llama3StyleFromSplitRegex(rx)) return null;
-    return if (std.mem.indexOf(u8, rx, "[\\r\\n/]") != null) .llama3 else .cased;
+    if (llama3StyleFromSplitRegex(rx)) return if (std.mem.indexOf(u8, rx, "[\\r\\n/]") != null) .llama3 else .cased;
+    if (tekkenStyleFromSplitRegex(rx)) return .tekken;
+    return null;
+}
+
+/// Mistral Tekken v15: cased word branches with no contraction group and the
+/// right-aligned digit rule (`\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))`).
+pub fn tekkenStyleFromSplitRegex(rx: []const u8) bool {
+    return std.mem.indexOf(u8, rx, "\\p{Lu}") != null and
+        std.mem.indexOf(u8, rx, "\\p{N}{1,3}(?=(?:\\p{N}{3})*(?!\\p{N}))") != null and
+        std.mem.indexOf(u8, rx, "'s|'t|'re|'ve|'m|'ll|'d") == null;
 }
 
 /// The cased grammar (Muse; Flint, whose digits are a Split of their own): the plain Llama-3

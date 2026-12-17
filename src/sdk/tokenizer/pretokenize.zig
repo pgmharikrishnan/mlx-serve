@@ -39,6 +39,7 @@ fn styledPreTokenize(allocator: std.mem.Allocator, text: []const u8, style: Pret
         .gpt2 => gpt2PreTokenize(allocator, text, digit_group, words),
         .llama3 => llama3PreTokenize(allocator, text, false, words),
         .cased => llama3PreTokenize(allocator, text, true, words),
+        .tekken => tekkenPreTokenize(allocator, text, digit_group, words),
     };
 }
 
@@ -176,25 +177,53 @@ pub fn gpt2PreTokenize(allocator: std.mem.Allocator, text: []const u8, digit_gro
 /// `strict_punct` (`.cased`): branch 4 is ` ?[\p{P}\p{S}]+[\r\n]*`, and a `\p{C}` run no branch takes
 /// is one piece, as HF keeps an unmatched span.
 pub fn llama3PreTokenize(allocator: std.mem.Allocator, text: []const u8, strict_punct: bool, words: *std.ArrayList([]const u8)) !void {
+    return casedPreTokenize(allocator, text, .{ .strict_punct = strict_punct }, words);
+}
+
+/// Mistral Tekken v15: the cased word branches WITHOUT the contraction suffix,
+/// the non-strict punctuation branch with the `/` newline tail, and
+/// right-aligned digit groups (`\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))`).
+pub fn tekkenPreTokenize(allocator: std.mem.Allocator, text: []const u8, digit_group: u8, words: *std.ArrayList([]const u8)) !void {
+    return casedPreTokenize(allocator, text, .{ .contractions = false, .right_aligned_digits = digit_group > 1 }, words);
+}
+
+const CasedOpts = struct {
+    contractions: bool = true,
+    strict_punct: bool = false,
+    right_aligned_digits: bool = false,
+};
+
+fn casedPreTokenize(allocator: std.mem.Allocator, text: []const u8, opts: CasedOpts, words: *std.ArrayList([]const u8)) !void {
     var i: usize = 0;
     var gap_end: ?usize = null;
     while (i < text.len) {
         const start = i;
 
         // ── Branches 1+2: optional non-LNN char + cased word + contraction ──
-        if (llama3MatchWord(text, i)) |new_i| {
+        if (llama3MatchWord(text, i, opts.contractions)) |new_i| {
             i = new_i;
             try words.append(allocator, try allocator.dupe(u8, text[start..i]));
             continue;
         }
 
-        // ── Branch 3: `\p{N}{1,3}` ──
+        // ── Branch 3: `\p{N}{1,3}` (left-aligned) or right-aligned groups ──
         if (numAt(text, i)) {
-            i += cpLenAt(text, i);
-            var taken: u8 = 1;
-            while (taken < 3) : (taken += 1) {
-                if (i >= text.len or !numAt(text, i)) break;
+            if (opts.right_aligned_digits) {
+                var run_end = i;
+                var count: usize = 0;
+                while (run_end < text.len and numAt(text, run_end)) {
+                    run_end += cpLenAt(text, run_end);
+                    count += 1;
+                }
+                const first = ((count - 1) % 3) + 1;
+                for (0..first) |_| i += cpLenAt(text, i);
+            } else {
                 i += cpLenAt(text, i);
+                var taken: u8 = 1;
+                while (taken < 3) : (taken += 1) {
+                    if (i >= text.len or !numAt(text, i)) break;
+                    i += cpLenAt(text, i);
+                }
             }
             try words.append(allocator, try allocator.dupe(u8, text[start..i]));
             continue;
@@ -202,7 +231,7 @@ pub fn llama3PreTokenize(allocator: std.mem.Allocator, text: []const u8, strict_
 
         // ── Branch 4: ` ?[^\s\p{L}\p{N}]+[\r\n/]*` (marks ride with punct,
         // and `/` joins the newline tail) ──
-        if (llama3MatchPunct(text, i, strict_punct)) |new_i| {
+        if (llama3MatchPunct(text, i, opts.strict_punct)) |new_i| {
             i = new_i;
             try words.append(allocator, try allocator.dupe(u8, text[start..i]));
             continue;
@@ -225,7 +254,7 @@ pub fn llama3PreTokenize(allocator: std.mem.Allocator, text: []const u8, strict_
             continue;
         }
 
-        if (strict_punct) {
+        if (opts.strict_punct) {
             // HF keeps the run of positions no branch matches as one piece: extend the last one.
             i += if (decodeCodepoint(text, i)) |c| c.len else 1;
             var span_start = start;
@@ -274,7 +303,7 @@ fn llama3LowerClass(cp: u21) bool {
 }
 
 /// Branches 1+2 of the llama3 grammar. Returns the match end or null.
-fn llama3MatchWord(text: []const u8, start: usize) ?usize {
+fn llama3MatchWord(text: []const u8, start: usize, contractions: bool) ?usize {
     if (start >= text.len) return null;
     var i = start;
     const b0 = text[i];
@@ -291,7 +320,7 @@ fn llama3MatchWord(text: []const u8, start: usize) ?usize {
     i = scanRunEnd(.lower, text, i);
     if (i == word_start) return null;
     // Optional (?i) contraction suffix.
-    if (i < text.len and text[i] == '\'' and i + 1 < text.len) {
+    if (contractions and i < text.len and text[i] == '\'' and i + 1 < text.len) {
         const n1 = std.ascii.toLower(text[i + 1]);
         if (n1 == 's' or n1 == 't' or n1 == 'm' or n1 == 'd') {
             i += 2;

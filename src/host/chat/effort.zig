@@ -66,6 +66,20 @@ fn glm5EffortFor(effort: ?[]const u8) []const u8 {
     return "max";
 }
 
+/// Mistral 5's generated v15 template accepts only low|high|max and raises on
+/// anything else (default high, no thinking-off value).
+fn isMistral5EffortTemplate(tpl: []const u8) bool {
+    return std.mem.indexOf(u8, tpl, "reasoning_effort must be one of \"low\", \"high\", \"max\"") != null;
+}
+
+fn mistral5EffortFor(effort: ?[]const u8, enable_thinking: bool) []const u8 {
+    if (!enable_thinking) return "low";
+    const e = effort orelse return "high";
+    if (std.mem.eql(u8, e, "none") or std.mem.eql(u8, e, "minimal") or std.mem.eql(u8, e, "low")) return "low";
+    if (std.mem.eql(u8, e, "xhigh") or std.mem.eql(u8, e, "max") or std.mem.eql(u8, e, "ultra")) return "max";
+    return "high";
+}
+
 /// OpenAI's effort vocabulary -> Qwen3.8's xhigh|medium|low. The template
 /// raise_exception's on any other string and its own default is xhigh, so an
 /// absent or unrecognized effort keeps the checkpoint default. Thinking-off
@@ -248,6 +262,10 @@ pub fn serializeExtraContext(allocator: std.mem.Allocator, chat_config: *const C
         try buf.appendSlice(allocator, ",\"reasoning_effort\":\"");
         try buf.appendSlice(allocator, inklingEffortFor(chat_config.chat_template, effort, enable_thinking));
         try buf.append(allocator, '"');
+    } else if (isMistral5EffortTemplate(chat_config.chat_template)) {
+        try buf.appendSlice(allocator, ",\"reasoning_effort\":\"");
+        try buf.appendSlice(allocator, mistral5EffortFor(effort, enable_thinking));
+        try buf.append(allocator, '"');
     } else try buf.appendSlice(allocator, if (enable_thinking)
         ",\"reasoning_effort\":\"high\""
     else
@@ -362,6 +380,37 @@ test "serializeExtraContext: glm5_next maps effort onto low|high|max" {
         defer allocator.free(r);
         var want: [64]u8 = undefined;
         try testing.expect(std.mem.indexOf(u8, r, try std.fmt.bufPrint(&want, "\"reasoning_effort\":\"{s}\"", .{c.out})) != null);
+    }
+}
+
+test "serializeExtraContext: mistral5 maps effort onto the template's low|high|max" {
+    const allocator = testing.allocator;
+    const config = ChatConfig{
+        .chat_template = @embedFile("../../fixtures/mistral5_chat_template.jinja"),
+        .bos_token = null,
+        .eos_token = null,
+        .add_bos_token = false,
+        .allocator = allocator,
+    };
+    try testing.expect(isMistral5EffortTemplate(config.chat_template));
+    const cases = [_]struct { in: ?[]const u8, thinking: bool, out: []const u8 }{
+        .{ .in = null, .thinking = true, .out = "high" },
+        .{ .in = "low", .thinking = true, .out = "low" },
+        .{ .in = "minimal", .thinking = true, .out = "low" },
+        .{ .in = "none", .thinking = true, .out = "low" },
+        .{ .in = "medium", .thinking = true, .out = "high" },
+        .{ .in = "high", .thinking = true, .out = "high" },
+        .{ .in = "xhigh", .thinking = true, .out = "max" },
+        .{ .in = "max", .thinking = true, .out = "max" },
+        .{ .in = "banana", .thinking = true, .out = "high" },
+        .{ .in = null, .thinking = false, .out = "low" },
+    };
+    for (cases) |c| {
+        const r = try serializeExtraContext(allocator, &config, c.thinking, c.in);
+        defer allocator.free(r);
+        var want: [64]u8 = undefined;
+        try testing.expect(std.mem.indexOf(u8, r, try std.fmt.bufPrint(&want, "\"reasoning_effort\":\"{s}\"", .{c.out})) != null);
+        try testing.expect(std.mem.indexOf(u8, r, "\"reasoning_effort\":\"no_think\"") == null);
     }
 }
 

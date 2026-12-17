@@ -96,7 +96,9 @@ fn isAllWhitespace(bytes: []const u8) bool {
 /// BPE tokenizer supporting both SentencePiece (Gemma) and byte-level (GPT-2/Qwen3) modes.
 /// `.llama3` is Muse-Glimmer's CASED Llama-3 variant; the plain Llama-3 regex is `.gpt2`.
 /// `.cased` is Flint's: the same word branches, a punctuation tail of newlines only (no `/`).
-pub const PretokStyle = enum { gpt2, llama3, cased };
+/// `.tekken` is Mistral Tekken v15: cased word branches with no contractions and
+/// right-aligned `\p{N}{1,3}` digit groups (12|345, not 123|45).
+pub const PretokStyle = enum { gpt2, llama3, cased, tekken };
 
 /// Runs that a tokenizer.json Split entry of their own isolates before the main regex runs (DeepSeek-V4,
 /// Hunyuan, Spark-X2.5): `digits` = `\p{N}{1,3}`, `cjk` = their CJK class, U+4E00-9FA5 and U+3040-30FF.

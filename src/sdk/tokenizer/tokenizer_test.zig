@@ -12,6 +12,7 @@ const Tokenizer = @import("tokenizer.zig").Tokenizer;
 const isolatedRunsPreTokenize = @import("pretokenize.zig").isolatedRunsPreTokenize;
 const gpt2PreTokenize = @import("pretokenize.zig").gpt2PreTokenize;
 const llama3PreTokenize = @import("pretokenize.zig").llama3PreTokenize;
+const tekkenPreTokenize = @import("pretokenize.zig").tekkenPreTokenize;
 const buildBytesToUnicode = @import("pretokenize.zig").buildBytesToUnicode;
 const loadTokenizer = @import("load.zig").loadTokenizer;
 const loadTokenizerSlow = @import("load.zig").loadTokenizerSlow;
@@ -21,6 +22,7 @@ const digitGroupFromPreTokenizer = @import("load.zig").digitGroupFromPreTokenize
 const pretokStyleFromPreTokenizer = @import("load.zig").pretokStyleFromPreTokenizer;
 const isolatedRunsFromPreTokenizer = @import("load.zig").isolatedRunsFromPreTokenizer;
 const llama3StyleFromSplitRegex = @import("load.zig").llama3StyleFromSplitRegex;
+const tekkenStyleFromSplitRegex = @import("load.zig").tekkenStyleFromSplitRegex;
 const parseMergePair = @import("load.zig").parseMergePair;
 const MetaspaceOpts = @import("load.zig").MetaspaceOpts;
 const byteTokenValue = @import("load.zig").byteTokenValue;
@@ -516,6 +518,28 @@ fn expectPreTokensL3(allocator: std.mem.Allocator, input: []const u8, expected: 
     }
 }
 
+fn expectPreTokensTekken(allocator: std.mem.Allocator, input: []const u8, expected: []const []const u8) !void {
+    var words: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (words.items) |w| allocator.free(w);
+        words.deinit(allocator);
+    }
+    try tekkenPreTokenize(allocator, input, 3, &words);
+    if (words.items.len != expected.len) {
+        std.debug.print("\n  tekken pre-tokenize on {s}: got {d} words, expected {d}\n", .{
+            input, words.items.len, expected.len,
+        });
+        for (words.items, 0..) |w, i| std.debug.print("    [{d}] '{s}'\n", .{ i, w });
+        return error.WordCountMismatch;
+    }
+    for (words.items, expected, 0..) |got, want, idx| {
+        if (!std.mem.eql(u8, got, want)) {
+            std.debug.print("\n  tekken pre-tokenize on {s}: word [{d}] got '{s}', expected '{s}'\n", .{ input, idx, got, want });
+            return error.WordMismatch;
+        }
+    }
+}
+
 fn expectPreTokensG(allocator: std.mem.Allocator, input: []const u8, digit_group: u8, expected: []const []const u8) !void {
     var words: std.ArrayList([]const u8) = .empty;
     defer {
@@ -594,6 +618,40 @@ test "llama3 style detection: muse's combined Split regex selects it, others kee
     // Qwen/GPT-2-style and the DSV4 standalone digit rule stay gpt2.
     try testing.expect(!llama3StyleFromSplitRegex("\\p{N}{1,3}"));
     try testing.expect(!llama3StyleFromSplitRegex("[^\\r\\n\\p{L}\\p{N}]?[\\p{L}\\p{M}]+|\\p{N}"));
+}
+
+test "tekken style detection: Mistral v15's cased regex with right-aligned digit groups selects it" {
+    // tekken.json config.pattern (v15) verbatim, as emitted in tokenizer.json's Split.
+    const pre =
+        \\{"type":"Sequence","pretokenizers":[{"type":"Split","pattern":{"Regex":"[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]+|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]*|\\p{N}{1,3}(?=(?:\\p{N}{3})*(?!\\p{N}))|\\p{N}{1,2}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"},"behavior":"Isolated","invert":false},{"type":"ByteLevel","add_prefix_space":false,"trim_offsets":true,"use_regex":false}]}
+    ;
+    const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, pre, .{});
+    defer parsed.deinit();
+    try testing.expectEqual(PretokStyle.tekken, pretokStyleFromPreTokenizer(parsed.value));
+    try testing.expectEqual(@as(u8, 3), digitGroupFromPreTokenizer(parsed.value));
+    try testing.expectEqual(IsolatedRuns{}, isolatedRunsFromPreTokenizer(parsed.value));
+    try testing.expect(!llama3StyleFromSplitRegex("[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}]+[\\p{Ll}]*|\\p{N}{1,3}(?=(?:\\p{N}{3})*(?!\\p{N}))"));
+    try testing.expect(tekkenStyleFromSplitRegex("[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}]+[\\p{Ll}]*|\\p{N}{1,3}(?=(?:\\p{N}{3})*(?!\\p{N}))"));
+    try testing.expect(!tekkenStyleFromSplitRegex("\\p{N}{1,3}"));
+}
+
+test "tekkenPreTokenize: boundaries match HF tokenizers on the v15 regex" {
+    // Raw Split outputs from HF `tokenizers` 0.23.3 (pre_tokenizer = Split only,
+    // no ByteLevel) on this tokenizer's generated tokenizer.json.
+    const a = testing.allocator;
+    try expectPreTokensTekken(a, "HelloWorld 1234567", &.{ "Hello", "World", " ", "1", "234", "567" });
+    try expectPreTokensTekken(a, "12345 12345678 a123456b", &.{ "12", "345", " ", "12", "345", "678", " a", "123", "456", "b" });
+    try expectPreTokensTekken(a, "x.indexOf(UserDefaults)\n//! DON'T", &.{ "x", ".index", "Of", "(User", "Defaults", ")\n//", "!", " DON", "'T" });
+    try expectPreTokensTekken(a, "It's 3.14 don't", &.{ "It", "'s", " ", "3", ".", "14", " don", "'t" });
+    try expectPreTokensTekken(a, "  \t\t  ", &.{"  \t\t  "});
+    try expectPreTokensTekken(a, "foo\n\n  bar", &.{ "foo", "\n\n", " ", " bar" });
+    try expectPreTokensTekken(a, "https://a.b/c", &.{ "https", "://", "a", ".b", "/c" });
+    try expectPreTokensTekken(a, "snake_case camelCase HTTPServer", &.{ "snake", "_case", " camel", "Case", " HTTPServer" });
+    try expectPreTokensTekken(a, "v2 100 1000 10000", &.{ "v", "2", " ", "100", " ", "1", "000", " ", "10", "000" });
+    try expectPreTokensTekken(a, "naïve café ЖПЛ 日本語テスト 😀👍 你好世界", &.{ "naïve", " café", " ЖПЛ", " 日本語テスト", " 😀👍", " 你好世界" });
+    try expectPreTokensTekken(a, "  \u{2028}\u{2003}\u{200b}(don't:}?]Z\u{2028}\u{1680}:\u{2003}", &.{
+        "  \u{2028}", "\u{2003}", "\u{200b}(", "don", "'t", ":}?]", "Z", "\u{2028}", "\u{1680}", ":", "\u{2003}",
+    });
 }
 
 test "Flint's pre-tokenizer: the cased grammar over isolated digit and CJK runs, as HF splits it" {
