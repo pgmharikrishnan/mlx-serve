@@ -113,7 +113,7 @@ Dropped/ignored source tensors: every vision/adapter tensor (`patch_merger.*`, `
 `vision_encoder.*`, `vision_language_adapter.*`), every MTP tensor (`mtp_layers.*`, `mtp_linear.*`, `mtp_norm*`),
 all `*.qscale_weight`, and any `mtp.*` keys.
 
-## Forward equations (reference `/tmp/m5ref`, CPU `/tmp/ds4ref/ds4.c`)
+## Forward equations (Mistral reference commit 16916ca8; fallback antirez/ds4 PR #1421)
 - Streams `S` are 3 x [T, H], initialized to the embedding repeated 3x. Read:
   `norm(sum_k sigmoid(read_logit_k) * S_k)` (f32 logits/sigmoid, one RMSNorm); write:
   `S_k = (1 - max_forget * sigmoid(-retention_logit_k)) * S_k + (2 * sigmoid(write_logit_k)) * update`
@@ -131,13 +131,17 @@ all `*.qscale_weight`, and any `mtp.*` keys.
   with `scale = 1/sqrt(128)`; output gate `z = z_proj(x)` through grouped RMSNormGated (24 groups of 64,
   `norm_before_gate=false`, weight `o_norm`), then `o_proj`; cache is the f32 state [24,64,128] + bf16 conv
   history (3 rows) per GDP layer.
-- DSA: NoPE full causal attention MQA 16 query heads x 256, 1 KV head x 256, scale 1/sqrt(256); indexer
-  (4 heads x 128, top-k 2048) reads hidden via `q_input_norm` (weight+bias) -> `wq_b` (4x128) and `wk` (128)
-  with `k_norm` weight+bias; per-key score weight from `weights_proj` [4,3072] (per-head log weight, ReLU +
-  normalize/layer-scale per reference); select top-2048 keys per query (causal), then standard causal softmax
-  attention over selected keys. Cache per DSA layer: one KV row of 256 (K and V? reference stores one k/v row
-  per token, 512 values per token) + indexer fp8 key 128 values (fp8_kv_cache fake-quant semantics may use bf16
-  v1; document). Verify exact shapes/order against `/tmp/m5ref/sdsa/attention.py`.
+- DSA: NoPE full causal MQA, 16 query heads x 256, one K and V head x 256, scale 1/sqrt(256).
+  Mistral `mistral_large5/nvidia/indexer.py`: `q_input_norm` (LayerNorm, weight+bias, eps 1e-6) ->
+  `wq_b` gives 4 x 128 query heads; `wk(hidden)` -> `k_norm` (LayerNorm, weight+bias, eps 1e-6) gives
+  one 128-wide key; `weights_proj(hidden)` gives four raw **query** weights, scaled by 1/sqrt(128 * 4),
+  without normalization. The reference indexer score is
+  `sum_h weights[q,h] * relu(dot(index_q[q,h], index_k[k]))`; mask future keys to -inf and pick the
+  top 2048 per query (ties deterministic in tiny fixtures). Standard attention softmax then uses the
+  selected keys; when context <= 2048 it equals dense causal attention. Cache each token's 256-wide K,
+  256-wide V and 128-wide indexer K as separate contiguous bf16 rows (1280 bytes/token/layer; no FP8
+  scales). Compute in bf16/f32 without FP8 emulation for v1, including when fp8_indexer and
+  fp8_kv_cache are set; this differs numerically from the reference's FP8 cache.
 - Dense FFN: squared-ReLU with tanh clamp scale 16: `w1` up projection `[12288,3072]`, `w2` down
   `[3072,12288]`; activation `relu(v)^2` where `v = 16 * tanh(x/16)` if clamp scale > 0 else `v = x`.
 - Shortcut MoE: routed input = `shortcut_moe_pre_norm(shortcut_read(streams))`; router logits = `gate.weight @ x`
