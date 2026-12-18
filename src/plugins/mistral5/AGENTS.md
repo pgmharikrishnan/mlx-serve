@@ -124,10 +124,11 @@ all `*.qscale_weight`, and any `mtp.*` keys.
   `shortcut_moe_reader.read_logit` + `shortcut_moe_pre_norm`, shared experts read the post-mixer streams through
   `ffn_connection.read(streams, post_attention_layernorm)`, and the combined `routed + shared` (with optional
   shortcut_post_norm if present, absent in this pack) is written via `ffn_connection.write`.
-- GDP: projections `wq,wk,wv,w_beta,w_decay,wo_gate,wo`; L2 norm q/k with eps 1e-6; causal depthwise conv1d k=4
-  on q/k/v (conv history cached per token); per head `alpha_t = exp(-exp(A_log) * softplus(a_t + dt_bias))`
+- GDP (Mistral `mistral_large5/nvidia/gdp.py`): projections `wq,wk,wv,w_beta,w_decay,wo_gate,wo`; causal depthwise
+  conv1d k=4 followed by SiLU on q/k/v (conv history cached per token), then L2 norm q/k with eps 1e-6. Keys,
+  values and beta use head-major `[head, householder, channel]` order. Per head `alpha_t = exp(-exp(A_log) * softplus(a_t + dt_bias))`
   where `a_t = decay_proj(x)`; `S = alpha_t * S`; 3 Householder delta steps `k_tj = normalized k block j`,
-  `beta = sigmoid(beta_tj)`, `u = S k_tj`, `S += beta * (v_tj - u) outer k_tj`; `out_t = S @ normalized(q_t * scale)`
+  `beta = sigmoid(beta_tj)`, `u = S k_tj`, `S += beta * (v_tj - u) outer k_tj`; `out_t = S @ (normalized(q_t) * scale)`
   with `scale = 1/sqrt(128)`; output gate `z = z_proj(x)` through grouped RMSNormGated (24 groups of 64,
   `norm_before_gate=false`, weight `o_norm`), then `o_proj`; cache is the f32 state [24,64,128] + bf16 conv
   history (3 rows) per GDP layer.

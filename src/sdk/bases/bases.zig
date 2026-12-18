@@ -25,6 +25,7 @@ pub const blocks = struct {
     pub const seam = @import("blocks/seam.zig");
     pub const head = @import("blocks/head.zig");
     pub const gdn = @import("blocks/gdn.zig");
+    pub const gdp = @import("../blocks/gdn/gdp.zig");
     pub const gated_attention = @import("blocks/gated_attention.zig");
     pub const moe = @import("blocks/moe.zig");
     pub const qk_rope = @import("blocks/qk_rope.zig");
@@ -45,6 +46,7 @@ pub const blocks = struct {
 test {
     _ = block;
     _ = blocks.decoder_attention;
+    _ = blocks.gdp;
     _ = @import("reader.zig");
     _ = @import("tp_test.zig");
     _ = span;
