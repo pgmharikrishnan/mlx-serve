@@ -34,6 +34,11 @@ Root, MLX/HF-style names plus Mistral blocks verbatim from `params.json`:
   - for every MoE fused block `b`: `model.layers.<b>.moe.experts.w1` and `...w2`:
     `{"group_size":32,"bits":4,"mode":"mxfp4"}`
   (Dense affine projections use the global 4-bit / group-64 affine block; no `quantization_config` copy needed.)
+- Hybrid v2 packs (`OWNBOARD-2735`): global `{"group_size":32,"bits":8,"mode":"mxfp8"}` plus 170 per-module
+  overrides (112 `mxfp8`, 58 `mxfp4`). The plugin opens one Reader with the global block: SDK
+  `computeQuantParams`/`fpParamsFromGeometry` resolves each mxfp8/mxfp4 tensor from its packed weight+scale
+  geometry, and scale-less BF16 linears load dense (plain matmul). Only an affine global block (v1 packs with
+  mxfp4 expert overrides) needs the secondary mxfp4 Reader. The trunk and `mtp.*` share this path.
 - Tokenizer: converter should emit `tokenizer.json` (HF byte-level BPE synthesized from `tekken.json`) and
   `tokenizer_config.json` (special tokens + chat template), plus `generation_config.json` if room. `tekken.json`
   itself is not read by the engine.
