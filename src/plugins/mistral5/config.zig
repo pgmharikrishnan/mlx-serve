@@ -103,6 +103,11 @@ pub const Dsa = struct {
     rope_head_dim: u32 = 0,
 };
 
+pub const Mtp = struct {
+    depth: u32,
+    dsa: Dsa,
+};
+
 pub const Residual = struct {
     num_residuals: u32 = 3,
     max_forget: f32 = 0.1,
@@ -125,6 +130,7 @@ pub const Config = struct {
     moe: Moe,
     dsa: Dsa,
     residual: Residual,
+    mtp: ?Mtp = null,
     squared_relu_clamp: f32 = 16.0,
     unemb_logits_in_fp32: bool = true,
     quant: abi.Quant = .{},
@@ -224,6 +230,24 @@ fn readDsa(root: json.Object) ReadError!Dsa {
     return out;
 }
 
+fn readMtp(root: json.Object) ReadError!Mtp {
+    const m = json.object(json.field(root, "mtp")) orelse return error.Invalid;
+    const n_layers = if (json.field(m, "n_layers") != null) try intOf(m, "n_layers") else 1;
+    if (n_layers != 1) return error.Unsupported;
+    const depth = if (json.field(m, "depth") != null) try intOf(m, "depth") else 1;
+    if (depth == 0 or depth > 8) return error.Invalid;
+    try strIs(m, "norm_strategy", "megatron");
+    try boolIs(m, "is_moe", true);
+    try boolIs(m, "shortcut_moe", true);
+    if (json.field(m, "nope")) |v| {
+        if (v != .string or !std.mem.eql(u8, v.string, "nope")) return error.Unsupported;
+    }
+    if (json.field(m, "ragged_attention")) |v| if (v != .null) return error.Unsupported;
+    if (json.field(m, "dspark")) |v| if (v != .null) return error.Unsupported;
+    const dsa = try readDsa(m);
+    return .{ .depth = depth, .dsa = dsa };
+}
+
 fn readResidual(root: json.Object) ReadError!Residual {
     const r = json.object(json.field(root, "residual")) orelse return error.Invalid;
     const wr = json.object(json.field(r, "wide_residual")) orelse return error.Invalid;
@@ -255,12 +279,12 @@ pub fn parse(dir: *const abi.PackDir, config_json: abi.Str, settings_json: abi.S
     if (json.field(root, "expert_quant") != null) return unsupported("expert_quant");
     if (json.field(root, "vision_encoder") != null or json.field(root, "vision_config") != null)
         return unsupported("a vision encoder config (text-only)");
-    if (json.field(root, "mtp") != null) return unsupported("an MTP config (text-only)");
     if (json.boolean(json.field(root, "tie_word_embeddings"))) |t| if (t) return unsupported("tied embeddings");
     if (json.string(json.field(root, "ffn_type"))) |f| if (!std.mem.eql(u8, f, "squared_relu") and !std.mem.eql(u8, f, "relu2")) return unsupported("ffn_type other than squared_relu");
 
     const pattern = json.string(json.field(root, "hybrid_layer_pattern")) orelse return invalid("no hybrid_layer_pattern");
     var c: Config = undefined;
+    c.mtp = null;
     c.blocks = @splat(.mlp);
     c.layer_types = @splat("mlp");
     var nblocks: usize = 0;
@@ -309,6 +333,12 @@ pub fn parse(dir: *const abi.PackDir, config_json: abi.Str, settings_json: abi.S
         error.Unsupported => unsupported("residual geometry"),
         error.Invalid => invalid("residual block"),
     };
+    if (json.field(root, "mtp")) |mv| if (mv != .null) {
+        c.mtp = readMtp(root) catch |e| return switch (e) {
+            error.Unsupported => unsupported("mtp geometry"),
+            error.Invalid => invalid("mtp block"),
+        };
+    };
     if (c.vocab_size == 0 or c.vocab_size > 1 << 22 or c.hidden_size == 0 or c.hidden_size > 1 << 16 or
         c.num_hidden_layers == 0 or c.num_hidden_layers > max_layers or c.num_hidden_layers != nblocks or
         c.num_attention_heads == 0 or c.num_key_value_heads != 1 or c.head_dim == 0 or c.intermediate_size == 0 or
@@ -354,6 +384,12 @@ pub fn parse(dir: *const abi.PackDir, config_json: abi.Str, settings_json: abi.S
     };
     if (json.intField(root, "bos_token_id") catch null) |id| p.shell.bos = id;
     json.eos(root, &p.shell) catch return invalid("eos_token_id");
+    if (c.mtp) |m| p.spec = .{
+        .mtp_layout = .in_checkpoint,
+        .mtp_default_depth = @intCast(m.depth),
+        .mtp_heads = 0,
+        .head_reads_final_norm = true,
+    };
     if (!stub) generation.apply(dir, &p.shell);
     const cfg = gpa.create(Config) catch {
         gpa.free(block_json);
@@ -406,10 +442,12 @@ pub const tiny_config =
     \\        "router_bias_space":"score","renorm_strategy":"NORMALIZED_SIGMOID","shortcut_moe_pos1":true,
     \\        "use_load_balancing_bias":true},
     \\ "residual":{"wide_residual":{"num_residuals":3,"wide_embedding":false,"retention":{"max_forget":0.1}}},
+    \\ "mtp":{"n_layers":1,"depth":3,"norm_strategy":"megatron","is_moe":true,"shortcut_moe":true,"nope":"nope",
+    \\        "dsa":{"topk":4,"n_heads":2,"head_dim":8,"rope_head_dim":0,"match_nope":true,"ssmax_scaling":false,"norm_eps":1e-6}},
     \\ "quantization":{"bits":4,"group_size":64,"mode":"affine"}}
 ;
 
-test "mistral5 config: a tiny pack parses its fused blocks and geometry" {
+test "mistral5 config: a tiny pack with mtp parses its fused blocks and geometry" {
     var p: abi.Parsed = .{};
     try testing.expect(parseJson(tiny_config, true, &p).isOk());
     defer freeParsed(&p);
@@ -425,9 +463,43 @@ test "mistral5 config: a tiny pack parses its fused blocks and geometry" {
     try testing.expectEqual(@as(u32, 4), p.shell.quant.bits);
     try testing.expectEqual(@as(u32, 2), p.shell.eos[0]);
     try testing.expectEqual(@as(i64, 1), p.shell.bos);
+    try testing.expect(c.mtp != null and c.mtp.?.depth == 3 and c.mtp.?.dsa.top_k == 4);
+    try testing.expectEqual(abi.MtpLayout.in_checkpoint, p.spec.mtp_layout);
+    try testing.expectEqual(@as(u8, 3), p.spec.mtp_default_depth);
+    try testing.expectEqual(@as(u32, 0), p.spec.mtp_heads);
+    try testing.expect(p.spec.head_reads_final_norm);
 }
 
-test "mistral5 config: vision, MTP, quant_config and foreign geometry are refused by name" {
+test "mistral5 config: a pack without mtp serves trunk-only and malformed mtp blocks are refused" {
+    const mtp_chunk =
+        \\ "mtp":{"n_layers":1,"depth":3,"norm_strategy":"megatron","is_moe":true,"shortcut_moe":true,"nope":"nope",
+        \\        "dsa":{"topk":4,"n_heads":2,"head_dim":8,"rope_head_dim":0,"match_nope":true,"ssmax_scaling":false,"norm_eps":1e-6}},
+    ;
+    const no_mtp = std.mem.replaceOwned(u8, testing.allocator, tiny_config, mtp_chunk, "") catch unreachable;
+    defer testing.allocator.free(no_mtp);
+    {
+        var p: abi.Parsed = .{};
+        try testing.expect(parseJson(no_mtp, true, &p).isOk());
+        defer freeParsed(&p);
+        try testing.expect(of(&p).mtp == null);
+        try testing.expectEqual(abi.MtpLayout.none, p.spec.mtp_layout);
+    }
+    const bad = [_][2][]const u8{
+        .{ "\"depth\":3", "\"depth\":3,\"n_layers\":2" },
+        .{ "\"norm_strategy\":\"megatron\"", "\"norm_strategy\":\"rms\"" },
+        .{ "\"is_moe\":true", "\"is_moe\":false" },
+        .{ "\"nope\":\"nope\"", "\"nope\":\"rope\"" },
+    };
+    for (bad) |pair| {
+        const js = std.mem.replaceOwned(u8, testing.allocator, tiny_config, pair[0], pair[1]) catch unreachable;
+        defer testing.allocator.free(js);
+        var p: abi.Parsed = .{};
+        const v = parseJson(js, true, &p);
+        try testing.expect(!v.isOk());
+    }
+}
+
+test "mistral5 config: vision, bad MTP, quant_config and foreign geometry are refused by name" {
     const cases = [_][]const u8{
         "{\"model_type\":\"mistral5\",\"vision_encoder\":{}}",
         "{\"model_type\":\"mistral5\",\"mtp\":{}}",
@@ -453,4 +525,6 @@ test "mistral5 config: the real Nano fixture decodes 44 fused blocks" {
     try testing.expectEqual(@as(u32, 512), c.moe.experts);
     try testing.expect(c.blocks[0] == .linear_attention and c.blocks[5] == .shortcut_moe_attn);
     try testing.expect(c.blocks[1] == .mlp and c.blocks[43] == .mlp);
+    try testing.expect(c.mtp == null);
+    try testing.expectEqual(abi.MtpLayout.none, p.spec.mtp_layout);
 }

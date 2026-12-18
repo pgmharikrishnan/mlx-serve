@@ -6,6 +6,10 @@ const mlx = @import("../../mlx/ffi.zig");
 const config = @import("config.zig");
 const load_mod = @import("load.zig");
 const forward_mod = @import("forward.zig");
+const mtp = @import("mtp.zig");
+const mdl = @import("model.zig");
+const trunk_weight = @import("../../sdk/bases/blocks/trunk_weight.zig");
+const quant_abi = @import("../../abi/quant.zig");
 
 pub const plugin = config.plugin;
 
@@ -19,8 +23,19 @@ pub const table = abi.ModelTable{
     .unload = &load_mod.unload,
     .forward = &forward_mod.forward,
     .cache = &.{ .layout = &layout },
+    .spec = &.{ .head = &mtp.hooks, .trunk_weight = &trunkWeight },
     .weights = &.{},
 };
+
+fn trunkWeight(mp: *anyopaque, which: abi.TrunkWeight, out: *quant_abi.Weight) callconv(.c) abi.Verdict {
+    const m: *mdl.Model = @ptrCast(@alignCast(mp));
+    const l: mdl.Linear = switch (which) {
+        .embed => if (m.embed_dense) mdl.Linear{ .w = m.embed_raw } else m.embed_lin,
+        .head => if (m.head_raw.ctx != null) mdl.Linear{ .w = m.head_raw } else m.head,
+    };
+    trunk_weight.trunkWeight(&l, out);
+    return .ok;
+}
 
 fn bill(_: *const abi.Parsed, _: *const abi.Shape, out: *abi.Bill) callconv(.c) void {
     out.* = .{};

@@ -6,6 +6,7 @@ const ops = @import("../../mlx/ops.zig");
 const reader_mod = @import("../../sdk/bases/reader.zig");
 const config = @import("config.zig");
 const mdl = @import("model.zig");
+const mtp = @import("mtp.zig");
 
 const gpa = std.heap.c_allocator;
 const Reader = reader_mod.Reader;
@@ -190,6 +191,13 @@ fn loadInner(ctx: *const abi.LoadCtx) !*mdl.Model {
     m.norm = try rawOf(&r, dense, "model.norm.weight", o);
     m.readout_logit = try rawOf(&r, dense, "model.wide_residual_readout.read_logit", o);
     m.head = try projOf(&r, dense, "lm_head", h, o);
+    if (m.head.s.ctx == null) {
+        var raw = mlx.mlx_array_new();
+        errdefer _ = mlx.mlx_array_free(raw);
+        try mlx.check(mlx.mlx_transpose_axes(&raw, m.head.w, &[_]c_int{ 1, 0 }, 2, s));
+        m.head_raw = raw;
+        try o.own(raw);
+    }
 
     m.layers = try gpa.alloc(mdl.BlockW, c.num_hidden_layers);
     @memset(m.layers, .{});
@@ -232,6 +240,7 @@ pub fn load(ctx: *const abi.LoadCtx, out: *Verdict) callconv(.c) ?*anyopaque {
 
 pub fn unload(mp: *anyopaque) callconv(.c) void {
     const m: *mdl.Model = @ptrCast(@alignCast(mp));
+    mtp.freeHead(m.mtp_head);
     m.release();
     gpa.destroy(m);
 }

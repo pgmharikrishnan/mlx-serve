@@ -117,31 +117,32 @@ MTP head (hybrid v2 packs; source `mtp_*` -> plugin `mtp.*`, names mirror the tr
 - `mtp.norm_e.weight` BF16 [H] (source `mtp_norm_e.weight`; embed norm)
 - `mtp.norm_h.weight` BF16 [H] (source `mtp_norm_h.weight`; trunk hidden norm)
 - `mtp.norm.weight` BF16 [H] (source `mtp_norm.weight`; final norm)
-- `mtp.linear` quantized [H, 2H] (source `mtp_linear.weight`; hybrid FP8 family -> 8-bit, v1 default affine4)
+- `mtp.linear` mxfp8 g32 [H, 2H] (`weight` U32 e4m3 codes + `scales` U8 E8M0; source `mtp_linear.weight`)
 - `mtp.layers.<i>.input_layernorm.weight` BF16 [H] (source `mtp_layers.<i>.attention_norm.weight`)
 - `mtp.layers.<i>.post_attention_layernorm.weight` BF16 [H] (source `mtp_layers.<i>.ffn_norm.weight`)
 - `mtp.layers.<i>.shortcut_moe_pre_norm.weight` BF16 [H] (source `mtp_layers.<i>.shortcut_moe_pre_norm.weight`)
-- `mtp.layers.<i>.self_attn.q_proj` quantized [4096,3072] (source `mtp_layers.<i>.attention.wq`; NoPE DSA MQA)
-- `mtp.layers.<i>.self_attn.k_proj` quantized [256,3072] (source `attention.wk`)
-- `mtp.layers.<i>.self_attn.v_proj` quantized [256,3072] (source `attention.wv`)
-- `mtp.layers.<i>.self_attn.o_proj` quantized [3072,4096] (source `attention.wo`)
+- `mtp.layers.<i>.self_attn.q_proj` mxfp8 g32 [4096,3072] (source `mtp_layers.<i>.attention.wq`; NoPE DSA MQA)
+- `mtp.layers.<i>.self_attn.k_proj` mxfp8 g32 [256,3072] (source `attention.wk`)
+- `mtp.layers.<i>.self_attn.v_proj` mxfp8 g32 [256,3072] (source `attention.wv`)
+- `mtp.layers.<i>.self_attn.o_proj` mxfp8 g32 [3072,4096] (source `attention.wo`)
 - `mtp.layers.<i>.self_attn.indexer.q_input_norm.weight` BF16 [3072]
 - `mtp.layers.<i>.self_attn.indexer.q_input_norm.bias` BF16 [3072]
-- `mtp.layers.<i>.self_attn.indexer.wq_b` quantized [512,3072] (source `attention.indexer.wq_b`)
-- `mtp.layers.<i>.self_attn.indexer.wk` quantized [128,3072] (source `attention.indexer.wk`)
-- `mtp.layers.<i>.self_attn.indexer.weights_proj` quantized [4,3072] (source `attention.indexer.weights_proj`)
+- `mtp.layers.<i>.self_attn.indexer.wq_b` mxfp8 g32 [512,3072] (source `attention.indexer.wq_b`)
+- `mtp.layers.<i>.self_attn.indexer.wk` BF16 [128,3072] (source `attention.indexer.wk`; unquantized)
+- `mtp.layers.<i>.self_attn.indexer.weights_proj` BF16 [4,3072] (source `attention.indexer.weights_proj`; unquantized)
 - `mtp.layers.<i>.self_attn.indexer.k_norm.weight` BF16 [128]
 - `mtp.layers.<i>.self_attn.indexer.k_norm.bias` BF16 [128]
 - `mtp.layers.<i>.router_biases` F32 [512] (source `mtp_layers.<i>.router_biases`, score-space)
 - `mtp.layers.<i>.moe.gate.weight` BF16 [512,3072] (source `mtp_layers.<i>.gate.weight`, dense)
-- `mtp.layers.<i>.moe.routed_down_proj` quantized/bf16 [768,3072] (source `routed_expert_down_proj.weight`)
+- `mtp.layers.<i>.moe.routed_down_proj` BF16 [768,3072] (source `routed_expert_down_proj.weight`)
 - `mtp.layers.<i>.moe.routed_norm.weight` BF16 [768] (source `routed_expert_norm.weight`)
-- `mtp.layers.<i>.moe.routed_up_proj` quantized/bf16 [3072,768] (source `routed_expert_up_proj.weight`)
-- `mtp.layers.<i>.moe.shared_experts.w1` quantized [4096,3072] (source `shared_experts.w1.weight`)
-- `mtp.layers.<i>.moe.shared_experts.w2` quantized [3072,4096] (source `shared_experts.w2.weight`)
+- `mtp.layers.<i>.moe.routed_up_proj` BF16 [3072,768] (source `routed_expert_up_proj.weight`)
+- `mtp.layers.<i>.moe.shared_experts.w1` mxfp8 g32 [4096,3072] (source `shared_experts.w1.weight`)
+- `mtp.layers.<i>.moe.shared_experts.w2` mxfp8 g32 [3072,4096] (source `shared_experts.w2.weight`)
 - `mtp.layers.<i>.moe.experts.w1.{weight,scales}` mxfp4: `weight` U32 [512,4096,96], `scales` U8 [512,4096,24]
 - `mtp.layers.<i>.moe.experts.w2.{weight,scales}` mxfp4: `weight` U32 [512,768,512], `scales` U8 [512,768,128]
   (same stacked/repacked layout as trunk experts, bit-exact from `<src>.experts.E.w1/w2`)
+  mxfp8 entries store `weight` U32 e4m3 codes and `scales` U8 E8M0 (no biases).
 All source `mtp_*` qscale tensors are dropped like every other `*.qscale_weight`. Tiny packs may store dense BF16
 (no `.scales`/`.biases`). Source shapes above are Nano; tiny geometry uses trunk `H`, `num_attention_heads`,
 `head_dim`, indexer `mtp.dsa.{n_heads,head_dim}`, `moe.expert_hidden_dim`, `moe.expert_latent_dim`, `moe.num_experts`.

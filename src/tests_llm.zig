@@ -59,6 +59,7 @@ test {
     _ = @import("plugins/qwen3_5/streamed_test.zig");
     _ = @import("plugins/flint/proof_test.zig");
     _ = @import("plugins/llama/proof_test.zig");
+    _ = @import("plugins/mistral5/proof_test.zig");
     _ = @import("plugins/registry.zig");
     _ = @import("engines/mlx/plugin/proof.zig");
     _ = @import("plugins/qwen3_5/load_join_test.zig");

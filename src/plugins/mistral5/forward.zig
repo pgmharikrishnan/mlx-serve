@@ -24,7 +24,7 @@ fn mx(x: abi.Array) Array {
     return .{ .ctx = x.ctx };
 }
 
-fn rmsF32(g: *Graph, x: Array, w: Array, eps: f32, dt: Dtype) !Array {
+pub fn rmsF32(g: *Graph, x: Array, w: Array, eps: f32, dt: Dtype) !Array {
     const xf = try g.astype(x, .float32);
     const inv = try g.rsqrt(try g.addScalar(try g.mean(try g.square(xf), -1, true), eps));
     var y = try g.mul(try g.mul(xf, inv), try g.astype(w, .float32));
@@ -275,7 +275,7 @@ fn gatherMm(g: *Graph, x: Array, bank: *const mdl.Bank, lhs: Array, rhs: Array, 
     return g.adopt(res);
 }
 
-fn moeForward(g: *Graph, mw: *const mdl.MoeW, c: *const config.Config, routed: Array, shared: Array, act: Dtype) !Array {
+pub fn moeForward(g: *Graph, mw: *const mdl.MoeW, c: *const config.Config, routed: Array, shared: Array, act: Dtype) !Array {
     const sh = ops.shape(routed);
     const T = sh[1];
     const H = sh[2];

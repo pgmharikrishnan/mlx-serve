@@ -83,7 +83,11 @@ pub const Model = struct {
     norm: Array,
     readout_logit: Array,
     head: Linear,
+    /// Raw checkpoint-layout lm_head (`[vocab, hidden]`) when the head is dense, for `trunk_weight`.
+    head_raw: Array = .{},
     layers: []BlockW,
+    /// The MTP head, once `HeadHooks.load` found `mtp.*` in the pack.
+    mtp_head: ?*anyopaque = null,
     owned: Owned = .{},
 
     pub fn release(m: *Model) void {
