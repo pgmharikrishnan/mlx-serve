@@ -16,6 +16,8 @@ const ThinkSplit = @import("think_tags.zig").ThinkSplit;
 const CTRL_THINK_OPEN = @import("think_tags.zig").CTRL_THINK_OPEN;
 const CTRL_THINK_CLOSE = @import("think_tags.zig").CTRL_THINK_CLOSE;
 const CTRL_TURN_END = @import("think_tags.zig").CTRL_TURN_END;
+const MISTRAL_THINK_OPEN = @import("think_tags.zig").MISTRAL_THINK_OPEN;
+const MISTRAL_THINK_CLOSE = @import("think_tags.zig").MISTRAL_THINK_CLOSE;
 const splitInklingChannels = @import("inkling.zig").splitInklingChannels;
 const splitHarmonyChannels = @import("harmony.zig").splitHarmonyChannels;
 const splitMuseChannels = @import("muse.zig").splitMuseChannels;
@@ -165,7 +167,7 @@ pub fn splitThinkBlockKeepingMarkup(text: []const u8, thinking: bool, opened_by_
     return .{ .reasoning_content = null, .content = if (std.mem.endsWith(u8, text, CTRL_TURN_END)) text[0 .. text.len - CTRL_TURN_END.len] else text };
 }
 
-pub const ThinkStyle = enum { think, channel, ctrl };
+pub const ThinkStyle = enum { think, channel, ctrl, mistral };
 const ThinkOpen = struct { pos: usize, after: usize, style: ThinkStyle };
 
 /// Earliest think/thought opener at or after `from` (either tag family;
@@ -178,7 +180,12 @@ pub fn nextThinkOpen(text: []const u8, from: usize) ?ThinkOpen {
     if (think == null or (chan != null and chan.? < think.?.pos)) {
         return .{ .pos = chan.?, .after = chan.? + "<|channel>thought".len, .style = .channel };
     }
-    const style: ThinkStyle = if (std.mem.startsWith(u8, text[think.?.pos..], CTRL_THINK_OPEN)) .ctrl else .think;
+    const style: ThinkStyle = if (std.mem.startsWith(u8, text[think.?.pos..], CTRL_THINK_OPEN))
+        .ctrl
+    else if (std.mem.startsWith(u8, text[think.?.pos..], MISTRAL_THINK_OPEN))
+        .mistral
+    else
+        .think;
     return .{ .pos = think.?.pos, .after = think.?.pos + think.?.len, .style = style };
 }
 
@@ -190,7 +197,12 @@ fn nextThinkClose(text: []const u8, from: usize) ?ThinkOpen {
     if (think == null or (chan != null and chan.? < think.?.pos)) {
         return .{ .pos = chan.?, .after = chan.? + "<channel|>".len, .style = .channel };
     }
-    const style: ThinkStyle = if (std.mem.startsWith(u8, text[think.?.pos..], CTRL_THINK_CLOSE)) .ctrl else .think;
+    const style: ThinkStyle = if (std.mem.startsWith(u8, text[think.?.pos..], CTRL_THINK_CLOSE))
+        .ctrl
+    else if (std.mem.startsWith(u8, text[think.?.pos..], MISTRAL_THINK_CLOSE))
+        .mistral
+    else
+        .think;
     return .{ .pos = think.?.pos, .after = think.?.pos + think.?.len, .style = style };
 }
 
@@ -263,6 +275,7 @@ pub fn normalizeEmbeddedThinkBlocks(allocator: std.mem.Allocator, text: []const 
             .think => "</think>",
             .channel => "<channel|>",
             .ctrl => CTRL_THINK_CLOSE,
+            .mistral => MISTRAL_THINK_CLOSE,
         };
         const close_pos = std.mem.indexOfPos(u8, text, o.after, close_tag) orelse {
             // An unclosed thought block containing nested `<|channel>thought`
@@ -307,6 +320,7 @@ pub fn normalizeEmbeddedThinkBlocks(allocator: std.mem.Allocator, text: []const 
         .think => "<think>\n",
         .channel => "<|channel>thought\n",
         .ctrl => CTRL_THINK_OPEN,
+        .mistral => MISTRAL_THINK_OPEN,
     });
     var first = true;
     for (reasoning_parts.items) |r| {
@@ -322,6 +336,7 @@ pub fn normalizeEmbeddedThinkBlocks(allocator: std.mem.Allocator, text: []const 
         .think => "</think>\n",
         .channel => "<channel|>\n",
         .ctrl => CTRL_THINK_CLOSE,
+        .mistral => MISTRAL_THINK_CLOSE,
     });
     first = true;
     for (content_parts.items) |c| {
@@ -339,7 +354,7 @@ pub fn normalizeEmbeddedThinkBlocks(allocator: std.mem.Allocator, text: []const 
 /// a short first token is reasoning now instead of waiting for 7 bytes.
 pub fn cannotOpenThink(buf: []const u8) bool {
     const rest = std.mem.trimStart(u8, buf, " \n");
-    if (rest.len == 0 or rest[0] == '<') return false;
+    if (rest.len == 0 or rest[0] == '<' or rest[0] == '[') return false;
     for ([_][]const u8{ "assistant", "to=" }) |w| {
         if (std.mem.startsWith(u8, w, rest[0..@min(rest.len, w.len)])) return false;
     }

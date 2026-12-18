@@ -23,6 +23,7 @@ pub const types = [_][]const u8{
     "lfm3_audio",
     "lfm3_omni",
     "nemotron_h",
+    "mistral5",
     "nemotron_h_puzzle",
     "deepseek_v4",
     "deepseek_v41",

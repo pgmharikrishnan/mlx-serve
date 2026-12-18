@@ -42,6 +42,7 @@ test {
     _ = @import("mlx/kernels.zig");
     _ = @import("mlx/pool.zig");
     _ = @import("sdk/bases/bases.zig");
+    _ = @import("sdk/blocks/attention/mistral_dsa_test.zig");
     _ = @import("engines/mlx/plugin/audit.zig");
     _ = @import("host/chat/chat.zig");
     _ = @import("engines/llama/engine.zig");

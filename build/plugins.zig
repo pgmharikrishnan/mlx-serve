@@ -155,8 +155,8 @@ const packed_groups = [_][]const []const []const u8{
         &.{"deepseek_v4"},
     },
     &.{
-        &.{ "bailing_hybrid", "clef", "d1", "gemma3", "gemma4", "glm5_next", "inkling2", "laguna", "lfm2", "ltx", "moss_image", "nemotron_h", "nemotron_transcribe", "prism_hadamard_qwen35", "qwen3", "qwen3_5", "qwen3_asr", "qwen3_next", "qwen4_exp" },
-        &.{ "acemusic", "acestep", "bert", "deepseek_v41", "embedding_gemma", "embedding_gemma2", "flint", "flux2", "gpt_oss", "k2_horizon", "krea", "lfm3", "llama", "mage_flow", "ming_image", "ming_tts", "minimax_h3", "minimax_h3_image", "mistral5", "muse_glimmer", "nemotron_diarization", "qwen_image", "spark2_5" },
+        &.{ "bailing_hybrid", "clef", "d1", "gemma3", "gemma4", "glm5_next", "inkling2", "laguna", "lfm2", "ltx", "mistral5", "moss_image", "nemotron_h", "nemotron_transcribe", "prism_hadamard_qwen35", "qwen3", "qwen3_5", "qwen3_asr", "qwen3_next", "qwen4_exp" },
+        &.{ "acemusic", "acestep", "bert", "deepseek_v41", "embedding_gemma", "embedding_gemma2", "flint", "flux2", "gpt_oss", "k2_horizon", "krea", "lfm3", "llama", "mage_flow", "ming_image", "ming_tts", "minimax_h3", "minimax_h3_image", "muse_glimmer", "nemotron_diarization", "qwen_image", "spark2_5" },
         &.{ "deepseek_v4", "heartmula", "hunyuan3d", "idol", "kokoro", "music3", "pixal3d", "qwen3_tts", "stable_audio3", "trellis2", "yue2" },
     },
     &.{

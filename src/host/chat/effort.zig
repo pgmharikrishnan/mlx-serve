@@ -143,6 +143,16 @@ fn kolibriEffortFor(effort: ?[]const u8, enable_thinking: bool) []const u8 {
     return "high";
 }
 
+/// Mistral 5's template raises unless `reasoning_effort` is low|high|max (default high); map the client's word
+/// onto that ladder, with thinking-off at its floor (the template has no thinking switch).
+fn mistralEffortFor(effort: ?[]const u8, enable_thinking: bool) []const u8 {
+    if (!enable_thinking) return "low";
+    const e = effort orelse return "high";
+    if (std.mem.eql(u8, e, "none") or std.mem.eql(u8, e, "minimal") or std.mem.eql(u8, e, "low")) return "low";
+    if (std.mem.eql(u8, e, "xhigh") or std.mem.eql(u8, e, "max") or std.mem.eql(u8, e, "ultra")) return "max";
+    return "high";
+}
+
 /// Inkling's template raises on an effort word its `effort_map` lacks (Inkling 2's adds xhigh): a word the map
 /// defines passes through, xhigh falls to max where it is missing, anything else to high (the template's 0.9).
 fn inklingEffortFor(tpl: []const u8, effort: ?[]const u8, enable_thinking: bool) []const u8 {
@@ -247,6 +257,10 @@ pub fn serializeExtraContext(allocator: std.mem.Allocator, chat_config: *const C
     } else if (inkling_style) {
         try buf.appendSlice(allocator, ",\"reasoning_effort\":\"");
         try buf.appendSlice(allocator, inklingEffortFor(chat_config.chat_template, effort, enable_thinking));
+        try buf.append(allocator, '"');
+    } else if (std.mem.indexOf(u8, chat_config.chat_template, "reasoning_effort not in ['low', 'high', 'max']") != null) {
+        try buf.appendSlice(allocator, ",\"reasoning_effort\":\"");
+        try buf.appendSlice(allocator, mistralEffortFor(effort, enable_thinking));
         try buf.append(allocator, '"');
     } else try buf.appendSlice(allocator, if (enable_thinking)
         ",\"reasoning_effort\":\"high\""

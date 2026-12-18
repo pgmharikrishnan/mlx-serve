@@ -25,6 +25,8 @@ pub const CTRL_THINK_CLOSE = "<ctrl2>";
 pub const CTRL_TOOL_OPEN = "<ctrl3>";
 pub const CTRL_TOOL_CLOSE = "<ctrl4>";
 pub const CTRL_TURN_END = "<ctrl100>";
+pub const MISTRAL_THINK_OPEN = "[THINK]";
+pub const MISTRAL_THINK_CLOSE = "[/THINK]";
 
 /// The FIRST unclosed think/thought opener: the earliest `<|channel>thought`,
 /// `<think>`, or `<ctrl1>` in `text` with no matching close tag anywhere after it.
@@ -49,6 +51,10 @@ pub fn lastUnclosedThinkOpen(text: []const u8) ?TrailingThinkOpen {
                 null,
             .ctrl => if (std.mem.indexOfPos(u8, text, o.after, CTRL_THINK_CLOSE)) |p|
                 TagAt{ .pos = p, .len = CTRL_THINK_CLOSE.len }
+            else
+                null,
+            .mistral => if (std.mem.indexOfPos(u8, text, o.after, MISTRAL_THINK_CLOSE)) |p|
+                TagAt{ .pos = p, .len = MISTRAL_THINK_CLOSE.len }
             else
                 null,
         };
@@ -111,12 +117,14 @@ pub fn isPartialSuffixedTag(text: []const u8, comptime base: []const u8) bool {
 pub fn thinkOpenTagLenAt(text: []const u8) ?usize {
     if (suffixedTagLenAt(text, "<think")) |l| return l;
     if (std.mem.startsWith(u8, text, CTRL_THINK_OPEN)) return CTRL_THINK_OPEN.len;
+    if (std.mem.startsWith(u8, text, MISTRAL_THINK_OPEN)) return MISTRAL_THINK_OPEN.len;
     return null;
 }
 
 pub fn thinkCloseTagLenAt(text: []const u8) ?usize {
     if (suffixedTagLenAt(text, "</think")) |l| return l;
     if (std.mem.startsWith(u8, text, CTRL_THINK_CLOSE)) return CTRL_THINK_CLOSE.len;
+    if (std.mem.startsWith(u8, text, MISTRAL_THINK_CLOSE)) return MISTRAL_THINK_CLOSE.len;
     return null;
 }
 
@@ -132,6 +140,9 @@ pub fn indexOfThinkOpenTag(text: []const u8, from: usize) ?TagAt {
     }
     if (std.mem.indexOfPos(u8, text, from, CTRL_THINK_OPEN)) |p| {
         if (best == null or p < best.?.pos) best = .{ .pos = p, .len = CTRL_THINK_OPEN.len };
+    }
+    if (std.mem.indexOfPos(u8, text, from, MISTRAL_THINK_OPEN)) |p| {
+        if (best == null or p < best.?.pos) best = .{ .pos = p, .len = MISTRAL_THINK_OPEN.len };
     }
     return best;
 }
@@ -156,6 +167,15 @@ pub fn indexOfThinkCloseTag(text: []const u8, from: usize) ?TagAt {
             break;
         }
         j = p + CTRL_THINK_CLOSE.len;
+    }
+    var k = from;
+    while (std.mem.indexOfPos(u8, text, k, MISTRAL_THINK_CLOSE)) |p| {
+        if (best != null and p >= best.?.pos) break;
+        if (!thinkCloseIsToolCallPayload(text, p)) {
+            best = .{ .pos = p, .len = MISTRAL_THINK_CLOSE.len };
+            break;
+        }
+        k = p + MISTRAL_THINK_CLOSE.len;
     }
     return best;
 }
@@ -237,6 +257,13 @@ pub fn partialThinkCloseSuffixLen(buf: []const u8) usize {
         if (tail.len < "<channel|>".len and std.mem.startsWith(u8, "<channel|>", tail)) return tail.len;
         if (tail.len < "<|channel>thought".len and std.mem.startsWith(u8, "<|channel>thought", tail)) return tail.len;
         if (tail.len < CTRL_THINK_CLOSE.len and std.mem.startsWith(u8, CTRL_THINK_CLOSE, tail)) return tail.len;
+    }
+    var k = buf.len;
+    while (k > window_start) {
+        k -= 1;
+        if (buf[k] != '[') continue;
+        const tail = buf[k..];
+        if (tail.len < MISTRAL_THINK_CLOSE.len and std.mem.startsWith(u8, MISTRAL_THINK_CLOSE, tail)) return tail.len;
     }
     return 0;
 }
@@ -416,8 +443,13 @@ pub fn stripPostCloseMarkers(raw: []const u8) []const u8 {
 
 /// Tag length when `text` ENDS with a complete think-close tag.
 fn endsWithThinkCloseTag(text: []const u8) ?usize {
-    if (text.len == 0 or text[text.len - 1] != '>') return null;
-    const lt = std.mem.lastIndexOfScalar(u8, text, '<') orelse return null;
+    if (text.len == 0) return null;
+    const opener: u8 = switch (text[text.len - 1]) {
+        '>' => '<',
+        ']' => '[',
+        else => return null,
+    };
+    const lt = std.mem.lastIndexOfScalar(u8, text, opener) orelse return null;
     const l = thinkCloseTagLenAt(text[lt..]) orelse return null;
     return if (lt + l == text.len) l else null;
 }
@@ -483,6 +515,7 @@ pub fn modelThinkOpener(channel_armed: bool, token_text: []const u8) ?[]const u8
     const trimmed = std.mem.trimEnd(u8, token_text, "\n");
     if (std.mem.eql(u8, trimmed, "<think>")) return "<think>";
     if (std.mem.eql(u8, trimmed, CTRL_THINK_OPEN)) return CTRL_THINK_OPEN;
+    if (std.mem.eql(u8, trimmed, MISTRAL_THINK_OPEN)) return MISTRAL_THINK_OPEN;
     if (std.mem.eql(u8, token_text, INKLING_THINKING_TAG)) return INKLING_THINKING_TAG;
     if (channel_armed and std.mem.eql(u8, token_text, "thought")) return "<|channel>thought";
     return null;
