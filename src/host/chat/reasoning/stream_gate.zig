@@ -7,6 +7,8 @@ const testing = std.testing;
 const TagAt = @import("think_tags.zig").TagAt;
 const CTRL_THINK_OPEN = @import("think_tags.zig").CTRL_THINK_OPEN;
 const CTRL_THINK_CLOSE = @import("think_tags.zig").CTRL_THINK_CLOSE;
+const MISTRAL_THINK_OPEN = @import("think_tags.zig").MISTRAL_THINK_OPEN;
+const MISTRAL_THINK_CLOSE = @import("think_tags.zig").MISTRAL_THINK_CLOSE;
 const CTRL_TOOL_OPEN = @import("think_tags.zig").CTRL_TOOL_OPEN;
 const CTRL_TOOL_CLOSE = @import("think_tags.zig").CTRL_TOOL_CLOSE;
 const isPartialSuffixedTag = @import("think_tags.zig").isPartialSuffixedTag;
@@ -63,7 +65,7 @@ pub fn endsWithPartialThinkOpen(buf: []const u8) bool {
 
 /// `last_lt` is the index of the last `<` in `buf`.
 fn endsWithPartialThinkOpenAt(buf: []const u8, last_lt: ?usize) bool {
-    const tags = [_][]const u8{ "<|channel>thought", "<think>", CTRL_THINK_OPEN };
+    const tags = [_][]const u8{ "<|channel>thought", "<think>", CTRL_THINK_OPEN, MISTRAL_THINK_OPEN };
     for (tags) |tag| {
         // Strictly-partial prefixes only — a COMPLETE opener in the buffer is
         // the caller's contains-check's job; ours is the growing tail.
@@ -559,6 +561,7 @@ pub const ThinkScan = struct {
         for (.{
             "<|channel>thought", "<channel|>",        "tool_call",
             CTRL_THINK_OPEN,     CTRL_THINK_CLOSE,    CTRL_TOOL_OPEN,
+            MISTRAL_THINK_OPEN,  MISTRAL_THINK_CLOSE,
             HARMONY_START_TAG,   HARMONY_CHANNEL_TAG, HARMONY_MSG_TAG,
             HARMONY_END_TAG,     HARMONY_RETURN_TAG,  MUSE_EOM_TAG,
             MUSE_EOT_TAG,        INKLING_END_TAG,

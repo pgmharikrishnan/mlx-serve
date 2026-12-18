@@ -338,6 +338,51 @@ test "ctrl streaming: partial close holdback, marker tokens, and ThinkScan prefi
     }
 }
 
+test "mistral5 reasoning split: [THINK]...[/THINK] splits and streams like ctrl tags" {
+    {
+        const s = chat.splitThinkBlock("[THINK]I need respond just number 4.[/THINK]4", true, false);
+        try testing.expectEqualStrings("I need respond just number 4.", s.reasoning_content.?);
+        try testing.expectEqualStrings("4", s.content);
+    }
+    {
+        const s = chat.splitThinkBlock("[THINK]still thinking...", true, false);
+        try testing.expectEqualStrings("still thinking...", s.reasoning_content.?);
+        try testing.expectEqualStrings("", s.content);
+    }
+    {
+        const s = chat.splitThinkBlock("Answer.[THINK]dangling", true, false);
+        try testing.expectEqualStrings("Answer.", s.content);
+        try testing.expectEqualStrings("dangling", s.reasoning_content.?);
+    }
+    {
+        const s = chat.splitThinkBlock("[THINK]reason[/THINK]4[/THINK]", true, false);
+        try testing.expectEqualStrings("reason", s.reasoning_content.?);
+        try testing.expectEqualStrings("4", s.content);
+    }
+    try testing.expectEqual(@as(usize, 5), chat.partialThinkCloseSuffixLen("thinking[/THI"));
+    try testing.expectEqual(@as(usize, 0), chat.partialThinkCloseSuffixLen("thinking[/THINK]"));
+    try testing.expect(chat.endsWithPartialThinkOpen("prose[THI"));
+    try testing.expect(!chat.endsWithPartialThinkOpen("prose[THINK]"));
+    try testing.expectEqualStrings("[THINK]", chat.modelThinkOpener(false, "[THINK]").?);
+    try testing.expect(chat.isChannelMarkerToken("[THINK]"));
+    try testing.expect(chat.isChannelMarkerToken("[/THINK]"));
+
+    const samples = [_][]const u8{
+        "[THINK]reason[/THINK]4",
+        "prose[THINK]reopened[/THINK]after",
+        "[THINK]truncated thought",
+    };
+    for (samples) |sample| {
+        var scan: chat.ThinkScan = .{};
+        for (0..sample.len + 1) |n| {
+            const prefix = sample[0..n];
+            const fast = chat.streamThinkGateScan(prefix, false, false, false, &scan);
+            const fresh = stream_gate.streamThinkGate2(prefix, false, false, false);
+            try testing.expectEqual(fresh, fast);
+        }
+    }
+}
+
 test "ctrl tool calls: streaming gate, markup trim, and forced opener" {
     // Streaming tool hold covers complete `<ctrl3>`/`<ctrl4>` and every partial prefix,
     // without holding ordinary prose or `<ctrl2>`.

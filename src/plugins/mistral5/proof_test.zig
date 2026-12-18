@@ -36,7 +36,7 @@ test "mistral5 plugin: tiny pack logits match the embedded oracle" {
     const got = try conformance.consumeF32(a, fo.logits);
 
     const doc = try std.json.parseFromSlice(std.json.Value, a, @embedFile("fixtures/mistral5-tiny/logits.json"), .{});
-    const rows = doc.object.get("logits").?.array.items;
+    const rows = doc.value.object.get("logits").?.array.items;
     const vocab: usize = @intCast(pack.parsed.shell.vocab_size);
     try testing.expectEqual(rows.len * vocab, got.len);
     var max_diff: f32 = 0;
