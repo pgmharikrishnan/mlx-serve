@@ -125,7 +125,7 @@ fn loadMoe(r: *Reader, mxr: ?*Reader, dense: bool, o: *Owned, c: *const config.C
         w1 = .{ .lin = .{ .w = try needFmt(r, true, o, "model.layers.{d}.moe.experts.w1.weight", .{b}) }, .dense = true };
         w2 = .{ .lin = .{ .w = try needFmt(r, true, o, "model.layers.{d}.moe.experts.w2.weight", .{b}) }, .dense = true };
     } else {
-        const xr = mxr.?;
+        const xr = mxr orelse r;
         const l1 = try projOf(xr, false, w1_full, m.latent, o);
         const l2 = try projOf(xr, false, w2_full, m.expert_hidden, o);
         w1 = .{ .lin = l1 };
@@ -168,8 +168,10 @@ fn loadInner(ctx: *const abi.LoadCtx) !*mdl.Model {
     var r = try Reader.open(ctx, c.block_json, "");
     defer r.close();
 
+    // Hybrid v2's global mxfp8 block resolves mxfp4 overrides and dense BF16 per weight through the SDK quant
+    // params (`fpParamsFromGeometry`). Only an affine global block (v1) needs the secondary mxfp4 reader.
     var mx_reader_opt: ?Reader = null;
-    if (!dense) {
+    if (!dense and c.quant.mode == .affine) {
         var any_moe = false;
         for (c.blocks[0..c.num_hidden_layers]) |b| if (b.moe()) {
             any_moe = true;

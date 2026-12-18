@@ -100,8 +100,9 @@ pub fn load(ctx: *const abi.LoadCtx, c: *const config.Config) !*Head {
     if (!r.has("mtp.linear.weight")) return error.MissingMtpWeight;
 
     const dense = c.quant.bits == 0;
+    // The global mxfp8 reader resolves hybrid mxfp4/BF16 modules per weight; only v1 affine needs the mxfp4 reader.
     var mx_reader: ?Reader = null;
-    if (!dense) mx_reader = try Reader.open(&lctx, "{\"bits\":4,\"group_size\":32,\"mode\":\"mxfp4\"}", "");
+    if (!dense and c.quant.mode == .affine) mx_reader = try Reader.open(&lctx, "{\"bits\":4,\"group_size\":32,\"mode\":\"mxfp4\"}", "");
     defer if (mx_reader) |*mr| mr.close();
 
     const h = try gpa.create(Head);
@@ -122,7 +123,7 @@ pub fn load(ctx: *const abi.LoadCtx, c: *const config.Config) !*Head {
         w1 = .{ .lin = .{ .w = try rawOf(&r, true, "mtp.layers.0.moe.experts.w1.weight", &own) }, .dense = true };
         w2 = .{ .lin = .{ .w = try rawOf(&r, true, "mtp.layers.0.moe.experts.w2.weight", &own) }, .dense = true };
     } else {
-        const xr: *Reader = if (mx_reader) |*mr| mr else unreachable;
+        const xr: *Reader = if (mx_reader) |*mr| mr else &r;
         w1 = .{ .lin = try projOf(xr, false, "mtp.layers.0.moe.experts.w1", c.moe.latent, &own) };
         w2 = .{ .lin = try projOf(xr, false, "mtp.layers.0.moe.experts.w2", c.moe.expert_hidden, &own) };
     }
