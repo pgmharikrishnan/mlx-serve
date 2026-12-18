@@ -266,7 +266,8 @@ fn ffnForward(g: *Graph, dw: *const mdl.DenseFfn, c: *const config.Config, share
 }
 
 fn gatherMm(g: *Graph, x: Array, bank: *const mdl.Bank, lhs: Array, rhs: Array, sorted: bool) !Array {
-    const w = bank.lin.w;
+    // Dense banks come in checkpoint layout [E, out, in]; gather_mm contracts x @ w.T, so hand it [E, in, out].
+    const w = if (bank.dense and bank.lin.w.ctx != null) try g.transpose(bank.lin.w, &.{ 0, 2, 1 }) else bank.lin.w;
     var res = mlx.mlx_array_new();
     experts_mod.gatherExpertMm(&res, x, w, bank.lin.s, bank.lin.b, lhs, rhs, bank.lin.bits, bank.lin.group_size, bank.lin.mode, sorted, g.s) catch |e| {
         _ = mlx.mlx_array_free(res);
