@@ -266,7 +266,7 @@ fn ffnForward(g: *Graph, dw: *const mdl.DenseFfn, c: *const config.Config, share
 }
 
 fn gatherMm(g: *Graph, x: Array, bank: *const mdl.Bank, lhs: Array, rhs: Array, sorted: bool) !Array {
-    const w = if (bank.dense) try g.transpose(bank.lin.w, &.{ 0, 2, 1 }) else bank.lin.w;
+    const w = bank.lin.w;
     var res = mlx.mlx_array_new();
     experts_mod.gatherExpertMm(&res, x, w, bank.lin.s, bank.lin.b, lhs, rhs, bank.lin.bits, bank.lin.group_size, bank.lin.mode, sorted, g.s) catch |e| {
         _ = mlx.mlx_array_free(res);

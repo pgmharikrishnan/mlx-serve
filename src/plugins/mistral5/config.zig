@@ -334,6 +334,7 @@ pub fn parse(dir: *const abi.PackDir, config_json: abi.Str, settings_json: abi.S
 
     var p: abi.Parsed = .{
         .caps = .{ .moe = true, .prompt_last_row = true },
+        .cache = .{ .ssm_state = .{ .entries = c.num_hidden_layers, .dtype = .f32 } },
         .shell = .{
             .vocab_size = c.vocab_size,
             .hidden_size = c.hidden_size,
