@@ -55,7 +55,8 @@ pub const Weights = struct {
 /// q [1,H,Q,D], k/v [1,1,K,D], iq [Q,I,J], ik [K,J], w [Q,I].
 /// Cache contains separate K, V, and index-key rows; q starts at absolute position `offset`.
 /// The caller appends this chunk's rows before calling. Returns [1,H,Q,D].
-/// The score sheet is O(Q*K); callers must account for this transient and chunk prefill.
+/// Past `topk` the sparse path materializes O(Q*index_heads*K) scores and O(Q*topk*head_dim) selected K/V;
+/// callers must account for that transient and chunk prefill.
 pub fn attend(g: *Graph, q: Array, k: Array, v: Array, iq: Array, ik: Array, w: Array, offset: c_int, topk: c_int) !Array {
     var c = g.scope();
     defer c.deinit();
@@ -87,11 +88,8 @@ pub fn attend(g: *Graph, q: Array, k: Array, v: Array, iq: Array, ik: Array, w: 
     const partition = try c.argpartition(masked, keys - topk, -1);
     const picks = try c.sliceAxis(partition, 1, keys - topk, keys);
     const chosen_causal = try c.less(picks, try c.addScalar(posq, 1));
-    const indices = try c.broadcast(try c.expandDims(picks, 2), &.{ rows, topk, qs[3] });
-    const key_rows = try c.broadcast(try c.reshape(k, &.{ 1, keys, qs[3] }), &.{ rows, keys, qs[3] });
-    const val_rows = try c.broadcast(try c.reshape(v, &.{ 1, keys, qs[3] }), &.{ rows, keys, qs[3] });
-    const selected_k = try c.expandDims(try c.takeAlong(key_rows, indices, 1), 1);
-    const selected_v = try c.expandDims(try c.takeAlong(val_rows, indices, 1), 1);
+    const selected_k = try c.expandDims(try c.take(try c.reshape(k, &.{ keys, qs[3] }), picks, 0), 1);
+    const selected_v = try c.expandDims(try c.take(try c.reshape(v, &.{ keys, qs[3] }), picks, 0), 1);
     const q_rows = try c.expandDims(try c.transpose(try c.reshape(q, &.{ qs[1], rows, qs[3] }), &.{ 1, 0, 2 }), 2);
     const mask = try c.expandDims(try c.expandDims(chosen_causal, 1), 1);
     const out = try c.sdpa(q_rows, selected_k, selected_v, scale, .{ .array = mask });

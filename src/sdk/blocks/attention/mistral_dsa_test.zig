@@ -24,7 +24,7 @@ fn transposeWeight(a: std.mem.Allocator, src: []const f32, out_cols: usize, in_c
     return dst;
 }
 
-fn readOut(g: *ops.Graph, x: ops.Array) ![]f32 {
+fn readOut(g: *ops.Graph, x: ops.Array) ![]const f32 {
     const flat = try g.contiguous(try g.astype(x, .float32));
     try mlx.check(mlx.mlx_array_eval(flat));
     const p = mlx.mlx_array_data_float32(flat) orelse return error.Unreadable;
@@ -73,11 +73,15 @@ fn check(keys: usize, topk: usize, numpy: [4]f32) !f32 {
 }
 
 test "mistral dsa dense MQA at 17 keys matches numpy oracle" {
-    try testing.expect((try check(17, 2048, .{ 0.02981820198, 0.05961088822, 0.013156807, 0.08107995013 })) < 0.00001);
+    const d = try check(17, 2048, .{ 0.02981820198, 0.05961088822, 0.013156807, 0.08107995013 });
+    std.debug.print("[mistral-dsa] dense17 max|diff|={d:.6}\n", .{d});
+    try testing.expect(d < 0.00001);
 }
 
 test "mistral dsa selects top 2048 keys at context 2051" {
-    try testing.expect((try check(2051, 2048, .{ 0.008129456407, -0.002828765105, 0.007094963631, -0.001078191969 })) < 0.00001);
+    const d = try check(2051, 2048, .{ 0.008129456407, -0.002828765105, 0.007094963631, -0.001078191969 });
+    std.debug.print("[mistral-dsa] top2048@2051 max|diff|={d:.6}\n", .{d});
+    try testing.expect(d < 0.00001);
 }
 
 /// Full projected block (LayerNorm indexer, NoPE MQA, causal top-2, output projection),
@@ -149,6 +153,12 @@ fn blockFixture() !f32 {
         .index_dim = idim,
     };
     const p = try w.project(&g, try g.fromSlice(f32, x, &.{ rows, hidden }));
+    try testing.expectEqualSlices(c_int, &.{ 1, heads, rows, hd }, ops.shape(p.q));
+    try testing.expectEqualSlices(c_int, &.{ rows, hd }, ops.shape(p.k));
+    try testing.expectEqualSlices(c_int, &.{ rows, hd }, ops.shape(p.v));
+    try testing.expectEqualSlices(c_int, &.{ rows, iheads, idim }, ops.shape(p.index_q));
+    try testing.expectEqualSlices(c_int, &.{ rows, idim }, ops.shape(p.index_k));
+    try testing.expectEqualSlices(c_int, &.{ rows, iheads }, ops.shape(p.weights));
     const k4 = try g.reshape(p.k, &.{ 1, 1, rows, hd });
     const v4 = try g.reshape(p.v, &.{ 1, 1, rows, hd });
     const att = try dsa.attend(&g, p.q, k4, v4, p.index_q, p.index_k, p.weights, 0, topk);
@@ -170,7 +180,9 @@ fn blockFixture() !f32 {
 }
 
 test "mistral dsa projected block matches numpy formula" {
-    try testing.expect((try blockFixture()) < 0.00002);
+    const d = try blockFixture();
+    std.debug.print("[mistral-dsa] block max|diff|={d:.6}\n", .{d});
+    try testing.expect(d < 0.00002);
 }
 
 /// Real DSA geometry (16 query heads, head_dim 256) at context 2048 compares against
@@ -253,5 +265,7 @@ fn denseEquivalence() !f64 {
 }
 
 test "mistral dsa at 2048 context equals dense causal attention" {
-    try testing.expect((try denseEquivalence()) < 0.0001);
+    const d = try denseEquivalence();
+    std.debug.print("[mistral-dsa] dense-equiv@2048 max|diff|={d:.6}\n", .{d});
+    try testing.expect(d < 0.0001);
 }
